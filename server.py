@@ -53,6 +53,8 @@ def campaigns():
                 "region_file": settings.get("region_file") or None,
                 "npc_notes": settings.get("npc_notes") or "",
                 "portrait_images": settings.get("portrait_images") or "",
+                "pc_notes": settings.get("pc_notes") or "",
+                "pc_images": settings.get("pc_images") or "",
                 "item_notes": settings.get("item_notes") or "",
                 "item_images": settings.get("item_images") or "",
                 "skip_folders": set(settings.get("skip_folders") or []),
@@ -477,6 +479,68 @@ def list_locations(campaign_name):
     return sorted(places.values(), key=sort_key)
 
 
+PARTY_REGION = "The party"
+
+
+def list_party(campaign, image_index, available, claimed):
+    """The player characters, from the optional "pc_notes" folder: always met, always "with the party", listed
+    under the region "The party". Poses: the pictures each note embeds, plus the other numbered pictures of the
+    same name in "pc_images" (Athalea 1.png embedded also brings in Athalea 2.png and Athalea 3.png)."""
+    if not campaign.get("pc_notes"):
+        return []
+
+    notes_folder = os.path.join(campaign["vault"], campaign["pc_notes"])
+    pictures_folder = os.path.join(campaign["vault"], campaign["pc_images"]) if campaign.get("pc_images") else ""
+    picture_names = sorted(os.listdir(pictures_folder), key=natural_key) if os.path.isdir(pictures_folder) else []
+    note_names = sorted(os.listdir(notes_folder), key=natural_key) if os.path.isdir(notes_folder) else []
+    party = []
+
+    for file_name in note_names:
+
+        if not file_name.endswith(".md"):
+            continue
+
+        with open(os.path.join(notes_folder, file_name), encoding="utf-8") as handle:
+            text = handle.read()
+
+        fields = read_frontmatter(text)
+        images = []
+
+        for embed in EMBED_PATTERN.findall(text):
+            image_name = os.path.basename(embed.strip())
+
+            if image_name.lower() in image_index and image_name not in images:
+                images.append(image_name)
+
+        if not images:
+            continue
+
+        base = re.sub(r"\s*\d+$", "", os.path.splitext(images[0])[0]).lower()
+
+        for picture_name in picture_names:
+            stem = os.path.splitext(picture_name)[0]
+
+            if (picture_name.lower().endswith(IMAGE_EXTENSIONS) and re.sub(r"\s*\d+$", "", stem).lower() == base
+                    and picture_name not in images):
+                images.append(picture_name)
+
+        poses = [{"image": image, "cutout": os.path.splitext(image)[0].lower() + ".png" in available}
+                 for image in images[:3]]
+        claimed.update(os.path.splitext(image)[0].lower() for image in images)
+        party.append({
+            # The picture's name is the name used at the table ("Kaz 1.png" for "Xhazag (Kaz)").
+            "name": fields.get("card_name") or re.sub(r"\s*\d+$", "", os.path.splitext(images[0])[0]),
+            "met": True,
+            "party": True,
+            "location": "With the party",
+            "place": "",
+            "region": PARTY_REGION,
+            "poses": poses,
+        })
+
+    return party
+
+
 def list_people(campaign_name):
     """Every NPC with a portrait: name, met or not, the place and region the location view puts them in,
     and their portraits (poses), each marked with whether it has a cut-out."""
@@ -533,6 +597,8 @@ def list_people(campaign_name):
             "region": where.get("region", ""),
             "poses": poses[:3],
         })
+
+    people.extend(list_party(campaign, image_index, available, claimed))
 
     # Item pictures share the cut-out folder; they belong to the Items tab.
     item_stems = {
@@ -732,6 +798,106 @@ def change_saved_scenes(campaign_name, request):
         return scenes
 
 
+# ---------- case boards: cards and strings the DM reveals to the players one by one ----------
+# boards/<campaign>/<board>.json: { title, width, height, lanes, cards, strings, revealed, fresh, screen }
+# Private (like scenes.json): it holds the DM's notes.
+
+BOARDS_FOLDER = os.path.join(APP_FOLDER, "boards")
+_boards_lock = threading.Lock()
+
+
+def board_path(campaign_name, board_name):
+
+    if campaign_name not in campaigns():
+        return None
+
+    safe_name = os.path.basename(str(board_name))
+
+    if not safe_name or safe_name.startswith("."):
+        return None
+
+    return os.path.join(BOARDS_FOLDER, campaign_name, safe_name + ".json")
+
+
+def load_board(campaign_name, board_name):
+    path = board_path(campaign_name, board_name)
+
+    if not path:
+        return None
+
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+    return data if isinstance(data, dict) else None
+
+
+def list_boards(campaign_name):
+
+    if campaign_name not in campaigns():
+        return []
+
+    folder = os.path.join(BOARDS_FOLDER, campaign_name)
+
+    if not os.path.isdir(folder):
+        return []
+
+    boards = []
+
+    for file_name in sorted(os.listdir(folder), key=natural_key):
+
+        if not file_name.lower().endswith(".json"):
+            continue
+
+        name = file_name[:-5]
+        data = load_board(campaign_name, name) or {}
+        boards.append({"name": name, "title": data.get("title") or name})
+
+    return boards
+
+
+def change_board(campaign_name, board_name, request):
+    """Reveal or hide cards, move them, mark them new, remember what's on the projector. Returns the board."""
+    with _boards_lock:
+        data = load_board(campaign_name, board_name)
+
+        if data is None:
+            return None
+
+        cards = data.get("cards", {})
+
+        if isinstance(request.get("revealed"), list):
+            data["revealed"] = [
+                card_id for card_id in request["revealed"]
+                if card_id in cards and cards[card_id].get("kind") != "dm"
+            ]
+
+        if isinstance(request.get("fresh"), list):
+            data["fresh"] = [card_id for card_id in request["fresh"] if card_id in cards]
+
+        if isinstance(request.get("pos"), dict):
+
+            for card_id, position in request["pos"].items():
+
+                if card_id in cards and isinstance(position, dict):
+                    cards[card_id]["x"] = int(position.get("x", cards[card_id].get("x", 0)))
+                    cards[card_id]["y"] = int(position.get("y", cards[card_id].get("y", 0)))
+
+        if isinstance(request.get("screen"), dict):
+            data["screen"] = {"shown": bool(request["screen"].get("shown")), "focus": request["screen"].get("focus")}
+
+        path = board_path(campaign_name, board_name)
+        temporary = path + ".tmp"
+
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=1, ensure_ascii=False)
+
+        os.replace(temporary, path)
+        return data
+
+
 def cutout_folder(campaign_name):
     if campaign_name not in campaigns():
         return None
@@ -774,7 +940,7 @@ VIEWER_COOKIE = "table_screen_projector"
 VIEWER_MESSAGES = {"screen-ready", "lightning", "sound-status"}
 LOCAL_ADDRESSES = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 # Only these app files may be fetched directly; everything else (remote.json, server.py, cutouts) stays private.
-PUBLIC_FILES = {"/control.html", "/screen.html", "/fx.js", "/sound.js", "/relay.js"}
+PUBLIC_FILES = {"/control.html", "/screen.html", "/fx.js", "/sound.js", "/relay.js", "/board.js"}
 # The app icon is shown even on the login page.
 ICON_FILES = {"/favicon.ico", "/icon.png"}
 _remote_lock = threading.Lock()
@@ -1003,7 +1169,7 @@ class ScreenHandler(SimpleHTTPRequestHandler):
     def projector_may_get(self, path):
         """Projector-only computers get the app's screen files, sounds, and only the pictures on screen."""
 
-        if path in ("/screen", "/fx.js", "/sound.js", "/relay.js", "/api/events"):
+        if path in ("/screen", "/fx.js", "/sound.js", "/relay.js", "/board.js", "/api/events"):
             return True
 
         decoded = urllib.parse.unquote(path)
@@ -1126,6 +1292,31 @@ class ScreenHandler(SimpleHTTPRequestHandler):
                 return self.send_text(404, "No such campaign.", "text/plain; charset=utf-8")
 
             return self.send_json(change_saved_scenes(campaign_name, request))
+
+        if parsed.path == "/api/board":
+            try:
+                request = json.loads(self.read_body().decode("utf-8"))
+            except ValueError:
+                return self.send_text(400, "Bad request.", "text/plain; charset=utf-8")
+
+            if not isinstance(request, dict):
+                return self.send_text(400, "Bad request.", "text/plain; charset=utf-8")
+
+            campaign_name = str(request.get("campaign", ""))
+            board_name = str(request.get("name", ""))
+            changed = change_board(campaign_name, board_name, request)
+
+            if changed is None:
+                return self.send_text(404, "No such board.", "text/plain; charset=utf-8")
+
+            # other DM windows (another laptop) reload it
+            RELAY.publish({
+                "type": "board-changed",
+                "campaign": campaign_name,
+                "name": board_name,
+                "from": str(request.get("from", "")),
+            })
+            return self.send_json(changed)
 
         if parsed.path == "/api/remote":
 
@@ -1253,6 +1444,17 @@ class ScreenHandler(SimpleHTTPRequestHandler):
 
         if parsed.path == "/api/saved-scenes":
             return self.send_json(saved_scenes_for(campaign_name))
+
+        if parsed.path == "/api/boards":
+            return self.send_json(list_boards(campaign_name))
+
+        if parsed.path == "/api/board":
+            board = load_board(campaign_name, query.get("name", [""])[0])
+
+            if board is None:
+                return self.send_text(404, "No such board.", "text/plain; charset=utf-8")
+
+            return self.send_json(board)
 
         if parsed.path == "/api/sounds":
             return self.send_json(list_sounds())

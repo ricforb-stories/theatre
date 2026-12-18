@@ -44,6 +44,9 @@ def picture_folders():
         portraits = settings.get("portrait_images") or os.path.join(settings.get("npc_notes") or "", "Images")
         folders[name] = [os.path.join(vault, portraits)]
 
+        if settings.get("pc_images"):
+            folders[name].append(os.path.join(vault, settings["pc_images"]))
+
         if settings.get("item_images"):
             folders[name].append(os.path.join(vault, settings["item_images"]))
 

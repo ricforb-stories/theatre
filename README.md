@@ -153,6 +153,7 @@ Keep the Theatre folder **outside** your vault, so Obsidian doesn't sync or inde
 | `place_notes` | Folder with one note per place (for regions). Leave it out if you have none. |
 | `npc_notes` | Folder with one note per NPC. |
 | `portrait_images` | Folder with NPC portraits (for the cut-outs). |
+| `pc_notes`, `pc_images` | Optional: player character notes and portraits; they appear under People as "The party". |
 | `item_notes` | Optional: folder with one note per item (sword, amulet, letter). |
 | `item_images` | Optional: folder with item pictures (for the cut-outs). A picture here without a note still shows up as an item. |
 | `skip_folders` | Folders to ignore when looking for pictures. |

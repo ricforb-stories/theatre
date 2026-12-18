@@ -4,6 +4,7 @@ regions-*.json
 remote.json
 scenes.json
 scenes.json.tmp
+boards/
 
 # Made from your portraits
 cutouts/
@@ -27,3 +28,4 @@ __pycache__/
 *.log
 .DS_Store
 Thumbs.db
+scenes.json.bak*

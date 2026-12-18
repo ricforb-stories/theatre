@@ -111,6 +111,13 @@ location: The Gilded Goose, Rivergate   # optional: where it is now, written lik
   items the party carries.
 - A picture in `item_images` without a note still shows up as an item, under its file name.
 
+### 6b. Player characters (folders `pc_notes` and `pc_images`, optional)
+
+One note per player character with its portrait embedded; pictures named like NPC portraits (`Kaz 1.png`,
+`Kaz 2.png`). Theatre lists them under People in the region **The party**, always met, so the DM can stand a PC
+in a scene like any NPC. The name plate is the picture's name ("Kaz"), or `card_name` if the note has one. The
+other numbered pictures of the same name become extra poses. Run `make_cutouts.py` after adding portraits.
+
 ### 7. campaigns.json (in the Theatre folder, not the vault)
 
 ```json

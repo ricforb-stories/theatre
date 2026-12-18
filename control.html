@@ -211,6 +211,20 @@
   .pane-tab[aria-selected="true"] { color: var(--brass); background: var(--bg); border-color: var(--line); border-bottom: 1px solid var(--bg); font-weight: 600; }
   .pane-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .pane-view[hidden] { display: none !important; }
+  /* the case board tab */
+  .board-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .board-host { position: relative; flex: 1; min-height: 200px; border: 6px solid #4b3524; border-radius: 4px; margin: 8px 12px 0; overflow: hidden; }
+  .board-drawer { flex: none; max-height: 38%; overflow-y: auto; padding: 10px 14px; border-top: 1px solid var(--line); margin-top: 8px; }
+  .board-drawer h3 { margin: 2px 0 6px; font-family: "Courier New", monospace; font-size: 1.1rem; color: var(--ink); }
+  .board-drawer .meta { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+  .board-drawer p { margin: 0 0 8px; line-height: 1.45; }
+  .board-drawer .truth { background: #2b1416; border: 1px dashed #e05561; border-radius: 4px; padding: 8px 10px; color: #ffd7da; }
+  .board-drawer .truth::before { content: "DM only"; display: block; font-size: 0.68rem; letter-spacing: 0.14em; text-transform: uppercase; color: #e05561; margin-bottom: 3px; }
+  .board-drawer .links { margin: 0 0 8px; padding-left: 18px; }
+  .board-drawer .links button { background: none; border: none; padding: 0; color: var(--brass); text-decoration: underline; text-align: left; }
+  .board-drawer .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .board-live[aria-pressed="true"] { border-color: var(--live); background: #3a1418; color: #ffd7da; }
+  #board-follow[aria-pressed="true"], #board-players[aria-pressed="true"] { border-color: var(--brass); background: var(--panel-2); }
   .stage-spacer { flex: 1; }
   .count { color: var(--muted); font-size: 0.8rem; }
 
@@ -258,6 +272,7 @@
       <button id="tab-people" class="pane-tab" role="tab" aria-selected="false" title="People (P)">People</button>
       <button id="tab-items" class="pane-tab" role="tab" aria-selected="false" title="Items (I)">Items</button>
       <button id="tab-scenes" class="pane-tab" role="tab" aria-selected="false">Scenes</button>
+      <button id="tab-board" class="pane-tab" role="tab" aria-selected="false" hidden>Board</button>
     </div>
 
     <div class="pane-view" id="places-view">
@@ -333,6 +348,26 @@
         <div id="saved-scenes" class="saved-scene-grid"></div>
       </div>
     </div>
+
+    <div class="pane-view" id="board-view" hidden>
+      <div class="pane-bar board-bar">
+        <select id="board-select" aria-label="Board"></select>
+        <button id="board-live" class="board-live" aria-pressed="false" title="Put this board on the projector, or take it off">Show on projector</button>
+        <button id="board-follow" aria-pressed="true" title="When on, the projector shows the part of the board you see here, at your size">Projector follows me</button>
+        <div class="segmented" role="group" aria-label="Zoom">
+          <button id="board-zoom-out" aria-label="Zoom out">−</button>
+          <button id="board-fit">Fit</button>
+          <button id="board-zoom-in" aria-label="Zoom in">+</button>
+        </div>
+        <button id="board-players" aria-pressed="false" title="See only what the players see">Players' view</button>
+        <button id="board-clear-new" hidden title="Stop the glow on newly shown cards">Clear NEW</button>
+        <span class="count" id="board-count"></span>
+      </div>
+      <div class="board-wrap">
+        <div class="board-host" id="board-host"></div>
+        <aside class="board-drawer" id="board-drawer"></aside>
+      </div>
+    </div>
   </section>
 
   <div class="divider" id="divider" role="separator" aria-orientation="vertical" aria-label="Drag to resize" tabindex="0"></div>
@@ -396,6 +431,7 @@
 <script src="/fx.js"></script>
 <script src="/sound.js"></script>
 <script src="/relay.js"></script>
+<script src="/board.js"></script>
 <script>
 (function () {
   "use strict";
@@ -819,6 +855,7 @@
   }
 
   function send() {
+    boardMakeWayFor(live);
     matchSoundsToEffects();
     channel.post({ type: "show", state: Object.assign({}, live, { caption: captionOn, fill: fillOn }) });
   }
@@ -852,6 +889,7 @@
   }
 
   function blackScreen() {
+    boardTakeDown();
     live = emptyState();
     send();
     render();
@@ -1660,64 +1698,73 @@
       return place.images.length > 0;
     });
     placeSelect.innerHTML = '<option value="">Choose a location…</option>';
-    let groupElement = null;
-    let groupName = null;
-    locations.forEach(function (place, index) {
+    const groupNames = [];
+    const pictureCounts = new Map();
+    locations.forEach(function (place) {
 
-      if (place.group !== groupName) {
-        groupName = place.group;
-        groupElement = document.createElement("optgroup");
-        groupElement.label = groupName;
-        placeSelect.appendChild(groupElement);
+      if (!pictureCounts.has(place.group)) {
+        groupNames.push(place.group);
+        pictureCounts.set(place.group, 0);
       }
 
+      pictureCounts.set(place.group, pictureCounts.get(place.group) + place.images.length);
+    });
+    groupNames.forEach(function (groupName) {
       const option = document.createElement("option");
-      option.value = String(index);
-      const counts = [];
-
-      if (place.images.length) {
-        counts.push(place.images.length + (place.images.length === 1 ? " picture" : " pictures"));
-      }
-
-      option.textContent = place.name + (counts.length ? "  (" + counts.join(", ") + ")" : "");
-      groupElement.appendChild(option);
+      const count = pictureCounts.get(groupName);
+      option.value = groupName;
+      option.textContent = groupName + "  (" + count + (count === 1 ? " picture" : " pictures") + ")";
+      placeSelect.appendChild(option);
     });
-    const remembered = loadSettings()["place:" + campaign];
-    const rememberedIndex = locations.findIndex(function (place) {
-      return place.name === remembered;
+    const settings = loadSettings();
+    const remembered = settings["placeGroup:" + campaign];
+    const rememberedPlace = locations.find(function (place) {
+      return place.name === settings["place:" + campaign];
     });
+    const rememberedGroup = groupNames.includes(remembered) ? remembered : (rememberedPlace ? rememberedPlace.group : "");
 
-    if (rememberedIndex >= 0) {
-      placeSelect.value = String(rememberedIndex);
-      showPlace(rememberedIndex);
+    if (rememberedGroup) {
+      placeSelect.value = rememberedGroup;
+      showPlaceGroup(rememberedGroup);
     } else {
       renderScenes([], "Pick a location above.");
     }
   }
 
-  function showPlace(index) {
-    const place = locations[index];
+  // the places in the location group picked in the dropdown
+  function selectedPlaces() {
 
-    if (!place) {
+    if (mode !== "place" || !placeSelect.value) {
+      return [];
+    }
+
+    return locations.filter(function (place) {
+      return place.group === placeSelect.value;
+    });
+  }
+
+  function showPlaceGroup(groupName) {
+    const places = locations.filter(function (place) {
+      return place.group === groupName;
+    });
+
+    if (!places.length) {
       renderScenes([], "Pick a location above.");
       return;
     }
 
-    const placeSetting = {};
-    placeSetting["place:" + campaign] = place.name;
-    saveSettings(placeSetting);
-    const scenes = [];
-
-    if (place.images.length) {
-      scenes.push({
+    const groupSetting = {};
+    groupSetting["placeGroup:" + campaign] = groupName;
+    saveSettings(groupSetting);
+    const scenes = places.map(function (place) {
+      return {
         heading: place.name,
         items: place.images.map(function (imageName) {
           return { label: place.name, kind: "example", images: [imageName] };
         })
-      });
-    }
-
-    renderScenes(scenes, "No pictures for " + place.name + ".");
+      };
+    });
+    renderScenes(scenes, "No pictures for " + groupName + ".");
   }
 
   function setMode(nextMode) {
@@ -1736,7 +1783,7 @@
   }
 
   // the left side's tabs: Places, People, Items, Scenes
-  const TABS = ["places", "people", "items", "scenes"];
+  const TABS = ["places", "people", "items", "scenes", "board"];
   let tab = "places";
 
   function setTab(nextTab) {
@@ -1749,6 +1796,10 @@
 
     if (tab === "scenes") {
       loadSavedScenes();
+    }
+
+    if (tab === "board") {
+      caseBoardOpened();
     }
   }
 
@@ -1906,9 +1957,9 @@
       return name.toLowerCase();
     });
 
-    if (mode === "place" && locations[Number(placeSelect.value)]) {
-      placeNames.push(locations[Number(placeSelect.value)].name.toLowerCase());
-    }
+    selectedPlaces().forEach(function (place) {
+      placeNames.push(place.name.toLowerCase());
+    });
 
     items.forEach(function (item) {
       const where = (item.location || "").toLowerCase();
@@ -2211,9 +2262,9 @@
     });
     const placeNames = new Set(editing().images.map(placeNameOf));
 
-    if (mode === "place" && locations[Number(placeSelect.value)]) {
-      placeNames.add(locations[Number(placeSelect.value)].name);
-    }
+    selectedPlaces().forEach(function (place) {
+      placeNames.add(place.name);
+    });
 
     people.forEach(function (person) {
       const place = person.place.replace(/ \(around\)$/, "");
@@ -2498,6 +2549,7 @@
     document.getElementById("title").textContent = campaign + " Screen";
     await loadCutouts();
     loadSavedScenes();
+    loadBoardList();
     const rememberedSettings = loadSettings();
     // older versions kept "scenes" as a Places mode
     setTab(rememberedSettings.tab || (rememberedSettings.mode === "scenes" ? "scenes" : "places"));
@@ -2556,7 +2608,7 @@
   });
 
   placeSelect.addEventListener("change", function () {
-    showPlace(Number(placeSelect.value));
+    showPlaceGroup(placeSelect.value);
   });
 
   campaignSelect.addEventListener("change", function () {
@@ -2568,6 +2620,7 @@
     itemsLoaded = false;
     loadCutouts();
     loadSavedScenes();
+    loadBoardList();
     setMode(mode);
   });
 
@@ -3135,6 +3188,12 @@
       if (live.images.length || (live.people || []).length || live.item || (live.fx || []).length) {
         send();
       }
+
+      boardResend();
+    }
+
+    if (message.type === "board" || message.type === "board-changed") {
+      boardHeard(message);
     }
 
     if (message.type === "show" && message.state) {
@@ -3344,6 +3403,631 @@
     }
   });
 
+  // ---------- the case board: the DM sees every card, the projector only the ones shown ----------
+  // Boards live in boards/<campaign>/<name>.json next to the app. The projector follows the DM's framing.
+
+  const boardTabButton = document.getElementById("tab-board");
+  const boardSelect = document.getElementById("board-select");
+  const boardHost = document.getElementById("board-host");
+  const boardDrawer = document.getElementById("board-drawer");
+  const boardLiveButton = document.getElementById("board-live");
+  const boardFollowButton = document.getElementById("board-follow");
+  const boardPlayersButton = document.getElementById("board-players");
+  const boardClearNewButton = document.getElementById("board-clear-new");
+  const boardCount = document.getElementById("board-count");
+  let caseBoard = null;
+  let boardList = [];
+  let boardListCampaign = null;
+  let boardName = "";
+  let boardData = null;
+  let boardLive = false;
+  let boardFocus = null;
+  let boardFollow = loadSettings().boardFollow !== false;
+  let boardPlayersView = false;
+  let boardSelected = null;
+  let boardSentView = null;
+  let boardBaseKey = "";
+  let boardViewTimer = null;
+  let boardViewShaped = false;
+
+  function boardRevealed() {
+    return new Set((boardData && boardData.revealed) || []);
+  }
+
+  function boardFresh() {
+    return new Set((boardData && boardData.fresh) || []);
+  }
+
+  function boardFullView() {
+    const width = (boardData && boardData.width) || 2440;
+    const height = (boardData && boardData.height) || 2560;
+    return { cx: width / 2, cy: height / 2, w: width + 40, h: height + 40 };
+  }
+
+  // what the players may see: shown cards without the DM's notes, and only strings between shown cards
+  function boardPublicData() {
+    const revealed = boardRevealed();
+    const cards = {};
+
+    Object.keys(boardData.cards || {}).forEach(function (id) {
+      const card = boardData.cards[id];
+
+      if (!revealed.has(id) || card.kind === "dm") {
+        return;
+      }
+
+      cards[id] = { kind: card.kind, title: card.title, short: card.short, text: card.text, session: card.session, x: card.x, y: card.y };
+    });
+
+    const strings = (boardData.strings || []).filter(function (entry) {
+      return !entry.dm && cards[entry.from] && cards[entry.to];
+    });
+
+    return {
+      width: boardData.width,
+      height: boardData.height,
+      lanes: boardData.lanes,
+      cards: cards,
+      strings: strings,
+    };
+  }
+
+  function boardMessage(op) {
+    const revealed = boardRevealed();
+    const currentView = caseBoard && boardViewShaped ? caseBoard.view() : null;
+
+    if (boardFollow && currentView) {
+      boardSentView = currentView;
+    }
+
+    return {
+      type: "board",
+      op: op,
+      campaign: campaign,
+      name: boardName,
+      view: boardSentView || boardFullView(),
+      fresh: [...boardFresh()],
+      focus: boardFocus,
+      selected: revealed.has(boardSelected) ? boardSelected : null,
+    };
+  }
+
+  function boardPostShow() {
+
+    if (!boardData) {
+      return;
+    }
+
+    channel.post(Object.assign(boardMessage("show"), { data: boardPublicData() }));
+  }
+
+  function boardPostView() {
+
+    if (!boardLive || !boardData) {
+      return;
+    }
+
+    channel.post(boardMessage("view"));
+  }
+
+  function boardPostViewSoon() {
+
+    if (boardViewTimer) {
+      return;
+    }
+
+    boardViewTimer = setTimeout(function () {
+      boardViewTimer = null;
+
+      if (caseBoard && boardViewShaped) {
+        const views = loadSettings().boardViews || {};
+        views[campaign + "/" + boardName] = caseBoard.view();
+        saveSettings({ boardViews: views });
+      }
+
+      if (boardFollow) {
+        boardPostView();
+      }
+    }, 120);
+  }
+
+  function boardSave(changes) {
+    fetch("/api/board", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.assign({ campaign: campaign, name: boardName, from: channel.id }, changes)),
+    }).then(function (response) {
+
+      if (!response.ok) {
+        boardCount.textContent = "Couldn't save that change";
+      }
+    }).catch(function () {
+      boardCount.textContent = "Couldn't save that change";
+    });
+  }
+
+  function boardPictureKey(state) {
+    return JSON.stringify([
+      state.campaign,
+      state.images || [],
+      state.item ? state.item.image : null,
+      (state.people || []).map(function (person) {
+        return person.image;
+      }),
+    ]);
+  }
+
+  function setBoardLive(on) {
+    boardLive = Boolean(on && boardData);
+    boardBaseKey = boardPictureKey(live);
+
+    if (!boardLive) {
+      boardFocus = null;
+    }
+
+    if (boardLive) {
+      boardPostShow();
+    } else {
+      channel.post({ type: "board", op: "hide", campaign: campaign, name: boardName });
+    }
+
+    if (boardData) {
+      boardSave({ screen: { shown: boardLive, focus: boardFocus } });
+    }
+
+    drawBoardControls();
+  }
+
+  // the DM put a different picture up: the board steps aside
+  function boardMakeWayFor(state) {
+
+    if (boardLive && boardPictureKey(state) !== boardBaseKey) {
+      setBoardLive(false);
+    }
+  }
+
+  function boardTakeDown() {
+
+    if (boardLive) {
+      setBoardLive(false);
+    }
+  }
+
+  function boardResend() {
+
+    if (boardLive) {
+      boardPostShow();
+    }
+  }
+
+  function boardHeard(message) {
+
+    if (message.campaign !== campaign || message.name !== boardName) {
+      return;
+    }
+
+    if (message.type === "board-changed") {
+
+      if (message.from !== channel.id) {
+        loadBoard();
+      }
+
+      return;
+    }
+
+    // another DM window changed what's on the projector
+    boardLive = message.op !== "hide";
+    boardFocus = boardLive ? message.focus || null : null;
+    drawBoardControls();
+  }
+
+  async function loadBoardList() {
+    let list = [];
+
+    try {
+      list = await fetch(withCampaign("/api/boards")).then(function (response) {
+        return response.ok ? response.json() : [];
+      });
+    } catch (error) {
+      return;
+    }
+
+    const changedCampaign = boardListCampaign !== campaign;
+    const sameList = !changedCampaign && JSON.stringify(list) === JSON.stringify(boardList);
+    boardList = list;
+    boardListCampaign = campaign;
+    boardTabButton.hidden = !list.length;
+
+    if (!list.length && tab === "board") {
+      setTab("places");
+    }
+
+    if (sameList) {
+      return;
+    }
+
+    if (changedCampaign && boardLive) {
+      boardLive = false;
+      drawBoardControls();
+    }
+
+    boardSelect.innerHTML = "";
+
+    list.forEach(function (entry) {
+      const option = document.createElement("option");
+      option.value = entry.name;
+      option.textContent = entry.title;
+      boardSelect.appendChild(option);
+    });
+
+    boardSelect.hidden = list.length < 2;
+    const remembered = (loadSettings().boards || {})[campaign];
+    const known = list.some(function (entry) {
+      return entry.name === boardName;
+    });
+
+    if (!known || changedCampaign) {
+      const rememberedKnown = list.some(function (entry) {
+        return entry.name === remembered;
+      });
+      boardName = rememberedKnown ? remembered : (list[0] ? list[0].name : "");
+      boardSelect.value = boardName;
+      boardData = null;
+      boardSelected = null;
+      boardViewShaped = false;
+
+      if (boardName) {
+        loadBoard();
+      }
+    }
+  }
+
+  async function loadBoard() {
+    const name = boardName;
+    let data = null;
+
+    try {
+      data = await fetch(withCampaign("/api/board?name=" + encodeURIComponent(name))).then(function (response) {
+        return response.ok ? response.json() : null;
+      });
+    } catch (error) {
+      data = null;
+    }
+
+    if (name !== boardName) {
+      return;
+    }
+
+    boardData = data;
+
+    if (!boardData) {
+      boardCount.textContent = "Couldn't open this board";
+      return;
+    }
+
+    const screen = boardData.screen || {};
+    boardLive = Boolean(screen.shown);
+    boardFocus = screen.focus || null;
+    boardBaseKey = boardPictureKey(live);
+    drawBoard();
+
+    if (tab === "board") {
+      shapeBoardView();
+    }
+  }
+
+  function shapeBoardView() {
+
+    if (!caseBoard || !boardData || boardViewShaped || boardHost.clientWidth === 0) {
+      return;
+    }
+
+    boardViewShaped = true;
+    const saved = (loadSettings().boardViews || {})[campaign + "/" + boardName];
+
+    if (saved) {
+      caseBoard.setView(saved, false);
+    } else {
+      caseBoard.fit();
+    }
+  }
+
+  function caseBoardOpened() {
+
+    if (!caseBoard) {
+      caseBoard = window.TableBoard(boardHost, {
+        editable: true,
+        onSelect: function (id) {
+          boardSelected = id;
+          drawBoard();
+
+          if (boardFollow) {
+            boardPostView();
+          }
+        },
+        onMove: function (id, position) {
+
+          if (!boardData || !boardData.cards[id]) {
+            return;
+          }
+
+          boardData.cards[id].x = position.x;
+          boardData.cards[id].y = position.y;
+          const positions = {};
+          positions[id] = position;
+          boardSave({ pos: positions });
+          drawBoard();
+
+          if (boardLive && boardRevealed().has(id)) {
+            boardPostShow();
+          }
+        },
+        onView: boardPostViewSoon,
+      });
+    }
+
+    if (boardListCampaign !== campaign || !boardData) {
+      loadBoardList();
+    } else {
+      drawBoard();
+    }
+
+    // the tab has just become visible: now the board knows its size
+    requestAnimationFrame(shapeBoardView);
+  }
+
+  function drawBoardControls() {
+    boardLiveButton.setAttribute("aria-pressed", String(boardLive));
+    boardLiveButton.textContent = boardLive ? "On projector: take it off" : "Show on projector";
+    boardFollowButton.setAttribute("aria-pressed", String(boardFollow));
+    boardPlayersButton.setAttribute("aria-pressed", String(boardPlayersView));
+    const freshCount = boardFresh().size;
+    boardClearNewButton.hidden = !freshCount;
+    boardClearNewButton.textContent = "Clear NEW (" + freshCount + ")";
+
+    if (boardData) {
+      const total = Object.keys(boardData.cards || {}).filter(function (id) {
+        return boardData.cards[id].kind !== "dm";
+      }).length;
+      boardCount.textContent = boardRevealed().size + " of " + total + " shown";
+    }
+
+    drawBoardDrawer();
+  }
+
+  function drawBoard() {
+
+    if (!boardData) {
+      return;
+    }
+
+    if (caseBoard) {
+      const revealed = boardRevealed();
+      const shownData = boardPlayersView ? boardPublicData() : boardData;
+      const pending = new Set();
+
+      if (!boardPlayersView) {
+        Object.keys(boardData.cards).forEach(function (id) {
+
+          if (!revealed.has(id) && boardData.cards[id].kind !== "dm") {
+            pending.add(id);
+          }
+        });
+      }
+
+      caseBoard.setData(shownData);
+      caseBoard.setMarks({
+        pending: pending,
+        fresh: boardFresh(),
+        selected: shownData.cards[boardSelected] ? boardSelected : null,
+      });
+    }
+
+    drawBoardControls();
+  }
+
+  function boardToggleReveal(id) {
+    const revealed = boardRevealed();
+    const fresh = boardFresh();
+
+    if (revealed.has(id)) {
+      revealed.delete(id);
+      fresh.delete(id);
+
+      if (boardFocus === id) {
+        boardFocus = null;
+      }
+    } else {
+      revealed.add(id);
+      fresh.add(id);
+    }
+
+    boardData.revealed = [...revealed];
+    boardData.fresh = [...fresh];
+    boardSave({ revealed: boardData.revealed, fresh: boardData.fresh, screen: { shown: boardLive, focus: boardFocus } });
+    drawBoard();
+
+    if (boardLive) {
+      boardPostShow();
+    }
+  }
+
+  function boardSetFocus(id) {
+    boardFocus = id;
+    boardSave({ screen: { shown: boardLive, focus: boardFocus } });
+    drawBoardControls();
+    boardPostView();
+  }
+
+  function drawBoardDrawer() {
+    const card = boardData && boardData.cards[boardSelected];
+
+    if (!card || (boardPlayersView && !boardRevealed().has(boardSelected))) {
+      boardDrawer.innerHTML = '<p class="empty">Click a card to read it. Drag cards to move them; drag the cork to look around, scroll to zoom.</p>';
+      return;
+    }
+
+    const revealed = boardRevealed();
+    const isShown = revealed.has(boardSelected);
+    const label = window.TableBoard.KIND_LABELS[card.kind] || "";
+    boardDrawer.innerHTML = "";
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = label + " · " + (card.kind === "dm" ? "never shown" : (isShown ? card.session : "not shown to players"));
+    boardDrawer.appendChild(meta);
+    const title = document.createElement("h3");
+    title.textContent = card.title;
+    boardDrawer.appendChild(title);
+    const actions = document.createElement("div");
+    actions.className = "actions";
+
+    if (card.kind !== "dm") {
+      const revealButton = document.createElement("button");
+      revealButton.textContent = isShown ? "Hide from players" : "Show to players";
+      revealButton.addEventListener("click", function () {
+        boardToggleReveal(boardSelected);
+      });
+      actions.appendChild(revealButton);
+    }
+
+    if (isShown && boardLive) {
+      const closeButton = document.createElement("button");
+      const isFocused = boardFocus === boardSelected;
+      closeButton.textContent = isFocused ? "End close-up" : "Close-up on projector";
+      closeButton.classList.toggle("on", isFocused);
+      closeButton.addEventListener("click", function () {
+        boardSetFocus(isFocused ? null : boardSelected);
+      });
+      actions.appendChild(closeButton);
+    }
+
+    const goButton = document.createElement("button");
+    goButton.textContent = "Centre on it";
+    goButton.addEventListener("click", function () {
+      caseBoard.goTo(boardSelected);
+    });
+    actions.appendChild(goButton);
+    boardDrawer.appendChild(actions);
+    const text = document.createElement("p");
+    text.textContent = card.text || card.short || "";
+    boardDrawer.appendChild(text);
+    const visibleCards = boardPlayersView ? boardPublicData().cards : boardData.cards;
+    const links = (boardData.strings || []).filter(function (entry) {
+      return (entry.from === boardSelected || entry.to === boardSelected) && (!boardPlayersView || !entry.dm);
+    });
+
+    if (links.length) {
+      const list = document.createElement("ul");
+      list.className = "links";
+
+      links.forEach(function (entry) {
+        const otherId = entry.from === boardSelected ? entry.to : entry.from;
+        const other = visibleCards[otherId];
+
+        if (!other) {
+          return;
+        }
+
+        const item = document.createElement("li");
+        item.appendChild(document.createTextNode(entry.from === boardSelected ? "→ " : "← "));
+        const jump = document.createElement("button");
+        jump.textContent = other.title + (revealed.has(otherId) || other.kind === "dm" ? "" : " (not shown)");
+        jump.addEventListener("click", function () {
+          boardSelected = otherId;
+          drawBoard();
+          caseBoard.goTo(otherId);
+        });
+        item.appendChild(jump);
+
+        if (entry.label) {
+          item.appendChild(document.createTextNode(" (" + entry.label + ")"));
+        }
+
+        list.appendChild(item);
+      });
+
+      boardDrawer.appendChild(list);
+    }
+
+    if (!boardPlayersView && card.truth) {
+      const truth = document.createElement("div");
+      truth.className = "truth";
+      truth.textContent = card.truth;
+      boardDrawer.appendChild(truth);
+    }
+  }
+
+  boardSelect.addEventListener("change", function () {
+    boardTakeDown();
+    boardName = boardSelect.value;
+    const remembered = loadSettings().boards || {};
+    remembered[campaign] = boardName;
+    saveSettings({ boards: remembered });
+    boardData = null;
+    boardSelected = null;
+    boardViewShaped = false;
+    loadBoard();
+  });
+
+  boardLiveButton.addEventListener("click", function () {
+    setBoardLive(!boardLive);
+  });
+
+  boardFollowButton.addEventListener("click", function () {
+    boardFollow = !boardFollow;
+    saveSettings({ boardFollow: boardFollow });
+    drawBoardControls();
+
+    if (boardFollow) {
+      boardPostView();
+    }
+  });
+
+  boardPlayersButton.addEventListener("click", function () {
+    boardPlayersView = !boardPlayersView;
+    drawBoard();
+  });
+
+  boardClearNewButton.addEventListener("click", function () {
+
+    if (!boardData) {
+      return;
+    }
+
+    boardData.fresh = [];
+    boardSave({ fresh: [] });
+    drawBoard();
+    boardPostView();
+  });
+
+  document.getElementById("board-zoom-in").addEventListener("click", function () {
+
+    if (caseBoard) {
+      caseBoard.zoom(1.2);
+    }
+  });
+
+  document.getElementById("board-zoom-out").addEventListener("click", function () {
+
+    if (caseBoard) {
+      caseBoard.zoom(1 / 1.2);
+    }
+  });
+
+  document.getElementById("board-fit").addEventListener("click", function () {
+
+    if (caseBoard) {
+      caseBoard.fit();
+    }
+  });
+
+  window.addEventListener("resize", function () {
+
+    if (tab === "board" && boardFollow) {
+      boardPostViewSoon();
+    }
+  });
+
   // ---------- start ----------
 
   const settings = loadSettings();
@@ -3381,6 +4065,7 @@
   setInterval(loadSoundFiles, 20000);
   loadCampaigns();
   setInterval(loadCutouts, 20000);
+  setInterval(loadBoardList, 30000);
   setInterval(loadSavedScenes, 30000);
 })();
 </script>
