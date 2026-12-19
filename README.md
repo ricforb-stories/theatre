@@ -274,7 +274,7 @@ visited, and adds boxes for new pictures.
   it; **Both** shows a pair.
 - **People.** *In scene* shows the people of the open file and of the place on screen (with the names the players
   know); *All* shows everyone, with filters for name, region, place and met. Each person is one big card; click it
-  to stand that person in front of the place (up to four), and click again or ✕ to send them off. Extra poses sit
+  to stand that person in front of the place (up to eight), and click again or ✕ to send them off. Extra poses sit
   as small pictures under the card. **Portrait** (top left of the card when you point at it) shows their full
   picture instead. **S / M / L** sets the card size.
 - **Items.** *In scene* shows the items pictured in the open file and the items whose note puts them at the place on
